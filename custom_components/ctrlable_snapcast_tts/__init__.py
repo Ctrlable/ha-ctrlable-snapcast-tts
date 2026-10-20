@@ -12,7 +12,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_call_later
 
 from .api import AddonApiClient
-from . import roster
+from . import roster, voice_status
 from .const import CONF_ADDON_URL, CONF_BEARER_TOKEN, CONF_SATELLITES, DOMAIN, PLATFORMS
 from .services import (
     ANNOUNCE_SCHEMA,
@@ -165,6 +165,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(
         hass.bus.async_listen(EVENT_STATE_CHANGED, _state_changed)
     )
+
+    # Voice status for the room's screens (voice_status.py). Once per HA, not
+    # per entry: with two entries every status would go out twice. Its own key,
+    # not under hass.data[DOMAIN], whose values the services read as entries.
+    voice_key = f"{DOMAIN}_voice_entry"
+    if not hass.data.get(voice_key):
+        hass.data[voice_key] = entry.entry_id
+        voice_status.async_setup(hass, entry, client)
+
+        def _forget_voice() -> None:
+            if hass.data.get(voice_key) == entry.entry_id:
+                hass.data.pop(voice_key, None)
+
+        entry.async_on_unload(_forget_voice)
 
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True

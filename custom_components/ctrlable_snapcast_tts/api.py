@@ -70,6 +70,24 @@ class AddonApiClient:
         """
         return await self._post("/satellites", {"satellites": satellites})  # type: ignore[return-value]
 
+    async def push_voice(self, status: dict) -> dict:
+        """A satellite's voice status, for the screens in its room.
+
+        `status` = {satellite_ids, phase, heard, answer}. Short timeout: several
+        go out per conversation and none may hold anything up. See
+        voice_status.py for why this is pushed at all.
+        """
+        try:
+            async with httpx.AsyncClient(verify=False, timeout=5) as client:
+                resp = await client.post(f"{self._url}/voice", json=status, headers=self._headers)
+        except (httpx.ConnectError, httpx.TimeoutException) as exc:
+            raise CannotConnectError from exc
+        if resp.status_code == 401:
+            raise InvalidAuthError
+        resp.raise_for_status()
+        result = resp.json()
+        return result if isinstance(result, dict) else {}
+
     async def get_clients(self) -> list[dict]:
         result = await self._get("/snapcast/clients")
         return result if isinstance(result, list) else []

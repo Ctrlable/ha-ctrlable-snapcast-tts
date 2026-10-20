@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.54] — 2026-10-20
+
+### Added
+- **Voice status for the room's screens.** Each satellite's phase (listening,
+  thinking, answering) with what it heard and what the assistant said is pushed
+  to the announcement service (`POST /voice`), which passes it to the screens in
+  the satellite's room through the existing mappings. First user: the
+  Squeezebox Radio. Pushed rather than fetched so a screen needs no Ctrlable
+  Pro credential -- fetching it would have taken an admin token. The words come
+  from the pipeline run's debug record in memory; if that ever moves, the phase
+  still goes out. The ESPHome node name (`device_name`, what the mappings use)
+  is sent first. Needs the announcement service with `/voice` (Hardware
+  Manager 4a3374c); an older one answers 404 and nothing changes.
+
 ## [0.1.53] — 2026-08-12
 
 ### Added
