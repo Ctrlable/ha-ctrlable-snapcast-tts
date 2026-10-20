@@ -324,7 +324,7 @@ media_player:
           condition:
             and:
               - microphone.is_capturing:
-              - lambda: return !id(responding) && !id(local_reply);
+              - lambda: return !id(responding) && !id(local_reply) && !id(wake_chime);
           then:
             - script.execute: stop_wake_word
             # Ensure VA stops before moving on
@@ -556,6 +556,43 @@ voice_assistant:
   noise_suppression_level: 2
   auto_gain: 31dBFS
   volume_multiplier: 2.0
+  # The wake chime when the SERVER heard the wake word ("In Home Assistant").
+  # begin_exchange chimes for on-device wakes; for these nothing did, which
+  # went unnoticed while the on-device engine was (wrongly) running alongside
+  # and chimed first (2026-10-20). The session is already streaming, so the
+  # chime must not go through play_sound (it stops the wake word -- here, the
+  # whole session); duplex_i2s plays it with the mic open and the echo
+  # canceller takes it out. `wake_chime` keeps on_announcement off it too.
+  on_wake_word_detected:
+    - if:
+        condition:
+          lambda: return id(mode_index) == 0;
+        then:
+          - lambda: |-
+              id(wake_chime) = true;
+              id(speaker_media_player)->play_file(id(wake_word_triggered_sound), true, false);
+          - wait_until:
+              condition:
+                media_player.is_announcing:
+              timeout: 1s
+          - wait_until:
+              condition:
+                not:
+                  media_player.is_announcing:
+              timeout: 3s
+          - lambda: id(wake_chime) = false;
+        else:
+          - if:
+              condition:
+                lambda: return id(mode_index) == 1;
+              then:
+                - homeassistant.service:
+                    service: ctrlable_snapcast_tts.chime
+                    data:
+                      satellite_id: !lambda return App.get_name();
+                      wake_word: !lambda return id(current_wake_word);
+                      chime: wake
+                      volume: !lambda return to_string((int)(id(speaker_media_player).volume * 100));
   on_listening:
     # --- Ctrlable Snapcast routing ---
     # Hold the zone for the whole listening window. The wake chime covers the
@@ -1410,6 +1447,12 @@ globals:
   # True while an answer plays on THIS device (Regular mode, duplex_i2s): the
   # wake word keeps running through it and only "stop" may act.
   - id: local_reply
+    type: bool
+    restore_value: no
+    initial_value: "false"
+  # True while the wake chime of a server-detected wake plays (see
+  # voice_assistant.on_wake_word_detected).
+  - id: wake_chime
     type: bool
     restore_value: no
     initial_value: "false"
