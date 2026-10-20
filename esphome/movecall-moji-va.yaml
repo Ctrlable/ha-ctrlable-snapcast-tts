@@ -845,6 +845,13 @@ script:
 
             - delay: ${chime_lead_in}
 
+      # The wake word was heard HERE (micro_wake_word), so the run starts at
+      # speech-to-text. With the engine "In Home Assistant", start_wake_word
+      # left use_wake_word on, and voice_assistant.start then began at the
+      # WAKE-WORD stage again: the device chimed and went back to waiting, and
+      # the command was never heard (2026-10-20, Moji log: on-device "Hey
+      # Maya" 0.93 -> new run with Event 9 = wake_word-start).
+      - lambda: id(va).set_use_wake_word(false);
       - voice_assistant.start:
           wake_word: !lambda return ww;
 
@@ -872,6 +879,19 @@ script:
           then:
             - lambda: id(va).set_use_wake_word(false);
             - micro_wake_word.start:
+      # "In Home Assistant": the server listens for the wake word, so the
+      # on-device engine that arm_stop_word started for the reply ("stop")
+      # must not stay on. It used to: after the first answer the Moji ran BOTH
+      # engines for good, so it woke on its own model as well (false wakes)
+      # and those wakes went straight back to waiting (see begin_exchange).
+      - if:
+          condition:
+            and:
+              - lambda: |-
+                  return id(wake_word_engine_location).current_option() == "In Home Assistant";
+              - micro_wake_word.is_running:
+          then:
+            - micro_wake_word.stop:
       - script.execute: set_idle_or_mute_phase
 
   # Hand the answer to the add-on. Uses the HA service rather than a direct
