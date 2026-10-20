@@ -1348,14 +1348,18 @@ interval:
               return !id(stop_model_armed);
           then:
             - micro_wake_word.enable_model: stop
-            # 0.18, not the model's 0.50: measured on a capture of this board
+            # 0.50 (user, 2026-10-20): 0.18 fired on the Moji's OWN answer --
+            # "It's 11:45 AM..." cut off 0.7 s in, sliding average 0.22. The
+            # trade, measured below: spoken "stop"s peaked near 0.24, so voice
+            # barge-in may now miss on this board.
+            # Was 0.18, not the model's 0.50: measured on a capture of this board
             # mid-answer (2026-10-17), the 5-frame average of the stop model on
             # the echo-cancelled mic peaked at 0.24 for spoken "stop"s that were
             # missed, and at 0.04 everywhere else in the answer. It is only
             # armed while an answer plays, and steps aside where the answer
             # itself says "stop", so nothing else sees this threshold.
             - lambda: |-
-                id(stop).set_probability_cutoff(46);
+                id(stop).set_probability_cutoff(128);  // 0.50
                 id(stop_model_armed) = true;
       - if:
           condition:
