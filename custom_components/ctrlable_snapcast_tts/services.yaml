@@ -39,6 +39,15 @@ announce:
           min: 0
           max: 100
           unit_of_measurement: "%"
+    volumes:
+      name: Level per room, this announcement only
+      description: >-
+        {snapclient_id: 0-100}. Those rooms play this announcement at that level
+        and keep their own level afterwards (voice-bus rooms; a Snapcast room
+        plays at its own level).
+      required: false
+      selector:
+        object:
 
 chime:
   name: Chime

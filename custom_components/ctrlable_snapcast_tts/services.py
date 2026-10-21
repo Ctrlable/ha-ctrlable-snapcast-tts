@@ -33,6 +33,8 @@ ANNOUNCE_SCHEMA = vol.Schema(
         vol.Optional("wake_word"): cv.string,
         vol.Optional("target_snapclient_ids"): vol.All(cv.ensure_list, [cv.string]),
         vol.Optional("volume"): vol.All(vol.Coerce(int), vol.Range(min=0, max=100)),
+        # {snapclient_id: 0-100}: those rooms' level for THIS announcement only
+        vol.Optional("volumes"): {cv.string: vol.All(vol.Coerce(int), vol.Range(min=0, max=100))},
     }
 )
 
@@ -192,12 +194,13 @@ async def handle_announce(hass: HomeAssistant, call: ServiceCall) -> None:
         _LOGGER.debug("ctrlable_snapcast_tts: announced via satellite %r — %s", satellite_id, results)
         return
 
+    volumes = {k: v for k, v in (call.data.get("volumes") or {}).items() if k in target_ids}
     try:
-        if len(target_ids) == 1:
+        if len(target_ids) == 1 and not volumes:
             result = await client.announce(target_ids[0], url, source_host, volume)
             results = [{"client_id": target_ids[0], **result}]
         else:
-            results = await client.announce_multi(target_ids, url, source_host, volume)
+            results = await client.announce_multi(target_ids, url, source_host, volume, volumes or None)
     except CannotConnectError:
         _LOGGER.error("ctrlable_snapcast_tts: cannot reach add-on at %s", client._url)
         return
