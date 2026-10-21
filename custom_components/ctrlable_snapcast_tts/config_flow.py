@@ -112,9 +112,13 @@ class CtrlableSnapcastTtsOptionsFlow(OptionsFlow):
             else:
                 self.hass.config_entries.async_update_entry(
                     self._config_entry,
+                    # The satellites too: the form shows the field, and leaving
+                    # it out turned a one-room entry into the catch-all entry
+                    # whenever someone saved its options.
                     data={
                         CONF_ADDON_URL: user_input[CONF_ADDON_URL],
                         CONF_BEARER_TOKEN: user_input[CONF_BEARER_TOKEN],
+                        CONF_SATELLITES: (user_input.get(CONF_SATELLITES) or "").strip(),
                     },
                 )
                 return self.async_create_entry(title="", data={})
