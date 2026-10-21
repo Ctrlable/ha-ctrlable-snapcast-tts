@@ -88,6 +88,19 @@ class AddonApiClient:
         result = resp.json()
         return result if isinstance(result, dict) else {}
 
+    async def get_voicebus(self) -> dict:
+        """Rooms whose announcements go straight into the audio host's voice bus.
+
+        {snapclient_id: {url, zone, port, group_port}}. Callers that announce to
+        several rooms at once use it to know they will start in step. An older
+        streamer without the endpoint reads as "none".
+        """
+        try:
+            data = await self._get("/voicebus")
+        except Exception:                                        # noqa: BLE001
+            return {}
+        return (data or {}).get("voicebus", {}) if isinstance(data, dict) else {}
+
     async def get_clients(self) -> list[dict]:
         result = await self._get("/snapcast/clients")
         return result if isinstance(result, list) else []
