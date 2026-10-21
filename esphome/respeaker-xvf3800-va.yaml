@@ -1,4 +1,8 @@
 substitutions:
+  # --- Ctrlable: USB Device mode. The XMOS USB image is fetched from the
+  # Hardware Manager when USB is chosen (it does not fit in the app partition).
+  xvf_usb_image_url: "http://10.1.8.67:8099/xvf/respeaker_xvf3800_usb_dfu_firmware_v2.1.1.bin"
+  xvf_usb_image_md5: "aa7aaeae619457200528a1c72fc734ed"
   # Phases of the Voice Assistant
   # The voice assistant is ready to be triggered by a wake word
   voice_assist_idle_phase_id: '1'
@@ -265,11 +269,17 @@ psram:
   ignore_not_found: false  # The VPE has PSRAM, so this is safe. Allows configuring WiFi driver to use more resources (done automatically by the speaker media player)
 
 globals:
-  # --- Ctrlable: Device mode, as an index (0 Regular, 1 Snapcast, 2 Mic only) ---
+  # --- Ctrlable: Device mode, as an index (0 Regular, 1 Snapcast, 2 Mic only, 3 USB) ---
   - id: mode_index
     type: int
     restore_value: no
     initial_value: '1'
+  # The Wi-Fi mode to come back to when the XVF returns from USB with "USB"
+  # still selected (the Hardware Manager cannot set this select itself).
+  - id: last_wifi_mode
+    type: int
+    restore_value: yes
+    initial_value: '2'
   # --- Ctrlable: predicted times this answer says "stop" ---
   - id: stop_mute_windows
     type: std::vector<float>
@@ -568,6 +578,20 @@ sensor:
     accuracy_decimals: 0
 
 text_sensor:
+  # --- Ctrlable: where the XVF's firmware is, for USB Device mode ---
+  - platform: template
+    name: "XVF firmware"
+    icon: mdi:usb
+    entity_category: diagnostic
+    update_interval: 5s
+    lambda: |-
+      if (id(respeaker).is_updating()) return {"switching to USB (" + id(respeaker).usb_status() + ")"};
+      const std::string &st = id(respeaker).usb_status();
+      if (st != "idle" && st != "on USB firmware") return {st};
+      if (id(respeaker).off_bus())
+        return {id(device_mode).active_index().value_or(1) == 3 ? "USB (XVF on USB, ESP32 idle)"
+                                                                 : "USB -- waiting for Return to Wi-Fi in the Hardware Manager"};
+      return {"I2S (Wi-Fi)"};
   # --- Ctrlable Snapcast routing ---
   # ONE entity shared by every satellite; its state lists whoever is currently
   # announcing. Each device recognises itself at runtime via App.get_name(),
@@ -613,6 +637,22 @@ text_sensor:
     icon: mdi:clock
 
 interval:
+  # --- Ctrlable: the XVF came back from USB (the Hardware Manager wrote the
+  # I2S image over USB). Restart so every component sets up against it again;
+  # with USB still chosen, go back to the last Wi-Fi mode first.
+  - interval: 10s
+    then:
+      - lambda: |-
+          if (!id(respeaker).off_bus() || id(respeaker).is_updating() || !id(respeaker).xmos_present())
+            return;
+          if (id(device_mode).active_index().value_or(1) == 3) {
+            auto call = id(device_mode).make_call();
+            call.set_index(id(last_wifi_mode) % 3);
+            call.perform();
+          }
+          ESP_LOGW("mode", "XVF answers on I2C again (back on I2S) -- restarting into Wi-Fi mode");
+          global_preferences->sync();
+          App.safe_reboot();
   # --- Ctrlable: arm the stop word except while the answer is saying it ---
   # Polled rather than scheduled: a reply can say "stop" several times, and
   # "are we inside a window now?" is far less fragile than a delay chain.
@@ -682,34 +722,59 @@ script:
     then:
       - lambda: |-
           id(mode_index) = (int) id(device_mode).active_index().value_or(1);
-          static const char *const NAMES[] = {"Regular", "Snapcast", "Mic only"};
-          ESP_LOGI("mode", "Device mode: %s", NAMES[id(mode_index) % 3]);
+          static const char *const NAMES[] = {"Regular", "Snapcast", "Mic only", "USB"};
+          ESP_LOGI("mode", "Device mode: %s", NAMES[id(mode_index) % 4]);
+          if (id(mode_index) < 3) id(last_wifi_mode) = id(mode_index);
+      # USB, or any mode while the XVF is still on its USB firmware: the voice
+      # pipeline here has nothing to listen to (the XVF's audio goes to the USB
+      # host), and the XMOS is not on I2C, so stop everything and stand aside.
       - if:
           condition:
-            lambda: return id(mode_index) == 0;
-          then:
-            - switch.turn_on: play_answers_locally
-          else:
-            - switch.turn_off: play_answers_locally
-      - if:
-          condition:
-            lambda: return id(mode_index) == 2;
+            lambda: |-
+              return id(mode_index) == 3 || id(respeaker).off_bus() || !id(respeaker).xmos_present();
           then:
             - voice_assistant.stop:
             - micro_wake_word.stop:
-            - switch.turn_on: rtp_service
-            - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
-          else:
             - switch.turn_off: rtp_service
+            - switch.turn_off: play_answers_locally
+            - lambda: |-
+                if (id(mode_index) == 3 && !id(respeaker).off_bus() && id(respeaker).xmos_present()) {
+                  // Still on I2S: write the USB image. Fetched first, then ~2 min.
+                  id(respeaker).start_usb_update();
+                } else {
+                  id(respeaker).set_off_bus(true);
+                  if (id(mode_index) != 3)
+                    ESP_LOGW("mode", "XVF is on its USB firmware: waiting for the Hardware Manager to return it to I2S");
+                }
+                id(voice_assistant_phase) = ${voice_assist_not_ready_phase_id};
+            - script.execute: control_leds
+          else:
             - if:
                 condition:
-                  and:
-                    - voice_assistant.connected:
-                    - not:
-                        micro_wake_word.is_running:
+                  lambda: return id(mode_index) == 0;
                 then:
-                  - micro_wake_word.start:
-      - script.execute: control_leds
+                  - switch.turn_on: play_answers_locally
+                else:
+                  - switch.turn_off: play_answers_locally
+            - if:
+                condition:
+                  lambda: return id(mode_index) == 2;
+                then:
+                  - voice_assistant.stop:
+                  - micro_wake_word.stop:
+                  - switch.turn_on: rtp_service
+                  - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
+                else:
+                  - switch.turn_off: rtp_service
+                  - if:
+                      condition:
+                        and:
+                          - voice_assistant.connected:
+                          - not:
+                              micro_wake_word.is_running:
+                      then:
+                        - micro_wake_word.start:
+            - script.execute: control_leds
 
   # --- Ctrlable Snapcast routing -------------------------------------------
   # Hand the answer to the add-on. Uses the HA service rather than a direct POST
@@ -1763,13 +1828,25 @@ external_components:
       url: https://github.com/formatBCE/Respeaker-XVF3800-ESPHome-integration
       ref: 8115b7b3ce73da5c22d0edf83ac5ae3430dba940  # main, 2026-09-29 (pinned, see above)
     components:
-      - respeaker_xvf3800
       - aic3104
     refresh: 0s
+  # Ctrlable copy of respeaker_xvf3800 from that same commit, plus the USB
+  # Device mode (second image fetched at switch time, held auto-update, off-bus).
+  - source:
+      type: local
+      path: components
+    components:
+      - respeaker_xvf3800
 
 respeaker_xvf3800:
   id: respeaker
   address: 0x2C
+  # --- Ctrlable: USB Device mode (see components/respeaker_xvf3800) ---
+  # Never put the I2S image back by itself while USB is chosen.
+  auto_update: !lambda return id(device_mode).active_index().value_or(1) != 3;
+  usb_firmware:
+    url: ${xvf_usb_image_url}
+    md5: ${xvf_usb_image_md5}
   mute_switch:
     id: mic_mute_switch
     name: "Microphone Mute"
@@ -1804,7 +1881,9 @@ respeaker_xvf3800:
     id: beam_direction
     internal: true
   firmware:
-    url: https://github.com/formatBCE/Respeaker-XVF3800-ESPHome-integration/raw/refs/heads/main/application_xvf3800_inthost-lr48-sqr-i2c-v1.0.7-release.bin
+    # Pinned to the commit: the branch URL went 404 by 2026-10-20 (builds only
+    # worked from the add-on's cache).
+    url: https://github.com/formatBCE/Respeaker-XVF3800-ESPHome-integration/raw/8115b7b3ce73da5c22d0edf83ac5ae3430dba940/application_xvf3800_inthost-lr48-sqr-i2c-v1.0.7-release.bin
     version: "1.0.7"
     md5: 043a848f544ff2c7265ac19685daf5de
 
@@ -2010,6 +2089,12 @@ select:
       - Regular
       - Snapcast
       - Mic only
+      # The XVF becomes a USB mic for a host (the Hardware Manager): its own
+      # USB-C to the host, at 480 Mbit. The ESP32 writes the XMOS USB image
+      # (one way: the USB firmware has no I2C), then stands aside. To come
+      # back, pick a Wi-Fi mode here and run "Return to Wi-Fi" in the Hardware
+      # Manager; this device restarts into that mode once the XVF is back.
+      - USB
     on_value:
       - script.execute: apply_device_mode
   - platform: template
@@ -2148,10 +2233,10 @@ voice_assistant:
         then:
           - switch.turn_off: mic_mute_switch
     - lambda: id(init_in_progress) = false;
-    # Mic only: the wake word runs on the server, not here.
+    # Mic only: the wake word runs on the server, not here. USB: nothing runs here.
     - if:
         condition:
-          lambda: return id(mode_index) != 2;
+          lambda: return id(mode_index) < 2 && !id(respeaker).off_bus();
         then:
           - micro_wake_word.start:
     - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
