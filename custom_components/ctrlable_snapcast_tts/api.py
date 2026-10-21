@@ -125,13 +125,13 @@ class AddonApiClient:
         return result if isinstance(result, dict) else {}
 
     async def announce_multi(
-        self, client_ids: list[str], url: str, source_host: str, volume: int | None = None
+        self, client_ids: list[str], url: str, source_host: str, volume: int | None = None,
+        volumes: dict[str, int] | None = None,
     ) -> list[dict]:
-        result = await self._post(
-            "/announce/multi",
-            {"client_ids": client_ids, "url": url, "source_host": source_host,
-             "volume": volume},
-        )
+        body = {"client_ids": client_ids, "url": url, "source_host": source_host, "volume": volume}
+        if volumes:                           # per room, this announcement only
+            body["volumes"] = volumes
+        result = await self._post("/announce/multi", body)
         return result if isinstance(result, list) else []
 
     async def announce_by_satellite(

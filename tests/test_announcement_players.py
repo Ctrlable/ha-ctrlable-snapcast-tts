@@ -116,8 +116,9 @@ class Client:
     async def get_voicebus(self):
         return {"snapclient-announcement-1#11": {"volume": 9}}
 
-    async def announce_multi(self, ids, url, source_host, volume):
+    async def announce_multi(self, ids, url, source_host, volume, volumes=None):
         self.calls.append(("announce", list(ids), url))
+        self.volumes = volumes
         await asyncio.sleep(0.05)
         if self.fail:
             raise RuntimeError("service down")
@@ -176,6 +177,15 @@ async def main():
         check(sorted(ann[0][1]) == sorted(e._cid for e in added), "naming every room: %r" % ann[0][1])
         check(ann[0][2] == "http://ha:8123" + url, "at an address the service can fetch: %r" % ann[0][2])
     check(all(e.state == State.IDLE for e in added), "idle once it has played")
+
+    print("2b. a level per player for this announcement: extra.volume, in the same one call")
+    client.calls.clear()
+    await asyncio.gather(added[0].async_play_media("music", "http://x/v.mp3", extra={"volume": 0.2}),
+                         added[1].async_play_media("music", "http://x/v.mp3"))
+    ann = [c for c in client.calls if c[0] == "announce"]
+    check(len(ann) == 1, "still one announcement: %r" % ann)
+    check(getattr(client, "volumes", None) == {added[0]._cid: 20}, "levels: %r" % getattr(client, "volumes", None))
+    check(not [c for c in client.calls if c[0] == "volume"], "and no standing level change: %r" % client.calls)
 
     print("3. different media stay apart; a failure does not wedge the caller")
     client.calls.clear()

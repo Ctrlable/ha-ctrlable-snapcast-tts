@@ -14,6 +14,11 @@ media players as one call per player, at the same moment. A room-by-room
 announcement on its own would start the rooms apart, so calls that ask for the
 SAME media within COALESCE_S are gathered into ONE multi-room announcement --
 on the voice bus, one stream that every room starts on the same sample.
+
+A LEVEL PER ROOM, PER ANNOUNCEMENT. `extra: {volume: 0.2}` on play_media plays
+that one announcement at that level in that room and leaves the room's standing
+level (the player's volume) as it was -- the same alarm can be louder in the
+kitchen than in the bedroom, still in one in-step announcement.
 """
 from __future__ import annotations
 
@@ -68,15 +73,17 @@ class Coalescer:
         self.hass, self.send, self.window = hass, send, window
         self.pending: dict[str, dict[str, Any]] = {}
 
-    async def submit(self, client_id: str, url: str) -> None:
+    async def submit(self, client_id: str, url: str, volume: int | None = None) -> None:
         batch = self.pending.get(url)
         if batch is None:
-            batch = {"ids": [], "done": asyncio.get_running_loop().create_future()}
+            batch = {"ids": [], "volumes": {}, "done": asyncio.get_running_loop().create_future()}
             self.pending[url] = batch
             asyncio.get_running_loop().call_later(
                 self.window, lambda: self.hass.async_create_task(self._flush(url)))
         if client_id not in batch["ids"]:
             batch["ids"].append(client_id)
+        if volume is not None:
+            batch["volumes"][client_id] = volume
         await asyncio.shield(batch["done"])
 
     async def _flush(self, url: str) -> None:
@@ -84,7 +91,7 @@ class Coalescer:
         if batch is None:
             return
         try:
-            await self.send(batch["ids"], url)
+            await self.send(batch["ids"], url, batch["volumes"])
         except Exception as exc:                                 # noqa: BLE001
             _LOGGER.error("announcement to %s failed: %s", batch["ids"], exc)
         finally:
@@ -108,8 +115,8 @@ async def async_setup_entry(
         return
     from .services import _source_host                         # noqa: PLC0415
 
-    async def send(ids: list[str], url: str) -> None:
-        await client.announce_multi(ids, url, _source_host(hass), None)
+    async def send(ids: list[str], url: str, volumes: dict[str, int]) -> None:
+        await client.announce_multi(ids, url, _source_host(hass), None, volumes)
 
     coalescer = Coalescer(hass, send)
     taken: set[str] = set()
@@ -142,10 +149,12 @@ class AnnouncementPlayer(MediaPlayerEntity):
 
     async def async_play_media(self, media_type: str, media_id: str, **kwargs: Any) -> None:
         url = await self._resolve(media_id)
+        level = (kwargs.get("extra") or {}).get("volume")
+        level = round(max(0.0, min(1.0, float(level))) * 100) if level is not None else None
         self._attr_state = MediaPlayerState.PLAYING
         self.async_write_ha_state()
         try:
-            await self._coalescer.submit(self._cid, url)
+            await self._coalescer.submit(self._cid, url, level)
         finally:
             self._attr_state = MediaPlayerState.IDLE
             self.async_write_ha_state()
