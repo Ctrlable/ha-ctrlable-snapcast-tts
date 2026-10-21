@@ -69,7 +69,17 @@ void RespeakerXVF3800::loop() {
     this->usb_fetch_state_ = 0;
   }
   switch (this->dfu_update_status_) {
-    case UPDATE_IN_PROGRESS:
+    case UPDATE_IN_PROGRESS: {
+      // Ctrlable: one block per loop pass made the 0.93 MB USB image take ~6
+      // minutes inside the full firmware (7,296 blocks at the loop's pace).
+      // Send blocks for up to 20 ms per pass; a not-ready XMOS returns at once.
+      const uint32_t t0 = millis();
+      do {
+        this->dfu_update_status_ = this->dfu_update_send_block_();
+      } while (this->dfu_update_status_ == UPDATE_IN_PROGRESS && millis() - t0 < 20 &&
+               this->bytes_written_ < this->firmware_bin_length_);
+      break;
+    }
     case UPDATE_REBOOT_PENDING:
     case UPDATE_VERIFY_NEW_VERSION:
       this->dfu_update_status_ = this->dfu_update_send_block_();
@@ -144,6 +154,17 @@ RespeakerXVF3800UpdaterStatus RespeakerXVF3800::dfu_update_send_block_() {
                                           0, 0};        // additional payload length (set below)
                                                         // followed by payload data with null terminator
   if (millis() > this->last_ready_ + DFU_TIMEOUT_MS) {
+    if (this->flashing_usb_ && this->bytes_written_ >= this->firmware_bin_length_ &&
+        this->dfu_update_status_ != UPDATE_VERIFY_NEW_VERSION) {
+      // Ctrlable: every block is in and the XMOS stopped answering -- it booted
+      // the USB image on its own, which has no I2C (2026-10-20: this path timed
+      // out and marked the component failed while the board was already on
+      // USB). Judge it by absence, below.
+      ESP_LOGI(TAG, "XMOS left the bus after the last block; checking it is on USB");
+      this->last_progress_ = millis();
+      this->last_ready_ = millis();
+      return UPDATE_VERIFY_NEW_VERSION;
+    }
     ESP_LOGE(TAG, "DFU timed out");
     return UPDATE_TIMEOUT;
   }
@@ -174,6 +195,8 @@ RespeakerXVF3800UpdaterStatus RespeakerXVF3800::dfu_update_send_block_() {
       this->last_progress_ = now;
       float percentage = this->bytes_written_ * 100.0f / this->firmware_bin_length_;
       ESP_LOGD(TAG, "Progress: %0.1f%%", percentage);
+      if (this->flashing_usb_)
+        this->usb_status_ = "writing " + to_string((int) percentage) + "%";
 #ifdef USE_RESPEAKER_XVF3800_STATE_CALLBACK
       this->state_callback_.call(DFU_IN_PROGRESS, percentage, UPDATE_IN_PROGRESS);
 #endif
@@ -189,6 +212,11 @@ RespeakerXVF3800UpdaterStatus RespeakerXVF3800::dfu_update_send_block_() {
         // send empty download request to conclude DFU download
         error_code = this->write(dfu_dnload_req, sizeof(dfu_dnload_req) - 1);
         if (error_code != i2c::ERROR_OK) {
+          if (this->flashing_usb_) {
+            this->last_progress_ = millis();
+            this->last_ready_ = millis();
+            return UPDATE_VERIFY_NEW_VERSION;  // judged by absence
+          }
           ESP_LOGE(TAG, "Final DFU download request failed");
           return UPDATE_COMMUNICATION_ERROR;
         }
@@ -200,7 +228,7 @@ RespeakerXVF3800UpdaterStatus RespeakerXVF3800::dfu_update_send_block_() {
         }
         ESP_LOGI(TAG, "Done in %.0f seconds -- rebooting XMOS SoC...",
                  float(millis() - this->update_start_time_) / 1000);
-        if (!this->dfu_reboot_()) {
+        if (!this->dfu_reboot_() && !this->flashing_usb_) {
           return UPDATE_COMMUNICATION_ERROR;
         }
         this->last_progress_ = millis();
