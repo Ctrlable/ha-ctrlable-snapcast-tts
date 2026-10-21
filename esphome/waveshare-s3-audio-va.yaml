@@ -1536,6 +1536,10 @@ rtp_mic:
     microphone: i2s_mic
     channels: [0]
     bits_per_sample: 32
+    # The 6 dB the PGA gives up (see micro_wake_word), back for the server's
+    # wake word too -- the same fix as the Bedroom 2 board (2026-10-21, phase 2):
+    # without it beta's assistant heard this mic 6 dB quieter than the board did.
+    gain_factor: 2
   control_port: 6055
   token: ${rtp_mic_token}
   # In Mic only the conversation runs on the server; its assistant's events
