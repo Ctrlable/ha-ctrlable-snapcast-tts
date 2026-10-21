@@ -88,6 +88,16 @@ class AddonApiClient:
         result = resp.json()
         return result if isinstance(result, dict) else {}
 
+    async def set_client_volume(self, client_id: str, volume: int) -> dict:
+        """One room's announcement level, 0-100 (its voice bus zone or snapclient)."""
+        result = await self._post("/clients/volume", {"client_id": client_id, "volume": int(volume)})
+        return result if isinstance(result, dict) else {}
+
+    async def stop_client(self, client_id: str) -> dict:
+        """Cut off whatever is playing to one room."""
+        result = await self._post("/clients/stop", {"client_id": client_id})
+        return result if isinstance(result, dict) else {}
+
     async def get_voicebus(self) -> dict:
         """Rooms whose announcements go straight into the audio host's voice bus.
 

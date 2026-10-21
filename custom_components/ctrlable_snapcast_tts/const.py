@@ -17,7 +17,7 @@ SCHEMA_VERSION = 1
 
 EVENT_ANNOUNCED = f"{DOMAIN}_announced"
 
-PLATFORMS = ["binary_sensor", "sensor"]
+PLATFORMS = ["binary_sensor", "sensor", "media_player"]
 
 # Per-satellite announcing state. Dispatcher rather than the event bus because
 # entities need a direct callback, and ESPHome can only mirror entity state --
