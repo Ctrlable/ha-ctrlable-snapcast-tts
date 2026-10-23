@@ -79,6 +79,36 @@ mod("homeassistant.config_entries", ConfigEntry=object)
 mod("homeassistant.core", HomeAssistant=object)
 mod("homeassistant.helpers")
 mod("homeassistant.helpers.entity_platform", AddEntitiesCallback=object)
+
+
+class RegEntry:
+    def __init__(self, entity_id, area_id=None, options=None):
+        self.entity_id, self.area_id, self.options = entity_id, area_id, options or {}
+
+
+class EntityReg:
+    """Stand-in for the entity registry: area and per-domain options, as HA keeps them."""
+
+    def __init__(self):
+        self.entries, self.updates = {}, []
+
+    def async_get(self, entity_id):
+        return self.entries.get(entity_id)
+
+    def async_update_entity(self, entity_id, **kw):
+        self.updates.append((entity_id, kw))
+        self.entries[entity_id].area_id = kw.get("area_id", self.entries[entity_id].area_id)
+
+    def async_update_entity_options(self, entity_id, domain, opts):
+        self.entries[entity_id].options[domain] = dict(opts)
+
+
+ENTITY_REG, AREAS = EntityReg(), {"showroom", "kitchen"}
+mod("homeassistant.helpers.entity_registry", async_get=lambda hass: ENTITY_REG)
+mod("homeassistant.helpers.area_registry",
+    async_get=lambda hass: types.SimpleNamespace(async_get_area=lambda a: a if a in AREAS else None))
+sys.modules["homeassistant.helpers"].entity_registry = sys.modules["homeassistant.helpers.entity_registry"]
+sys.modules["homeassistant.helpers"].area_registry = sys.modules["homeassistant.helpers.area_registry"]
 mod("cst").__path__ = [str(PKG)]
 for name in ("const",):
     spec = importlib.util.spec_from_file_location("cst." + name, PKG / (name + ".py"))
@@ -209,6 +239,39 @@ async def main():
     check(client.calls == [("volume", "snapclient-announcement-1#11", 14), ("stop", "snapclient-announcement-1#11")],
           "calls: %r" % client.calls)
     check(kitchen.volume_level == 0.14, "level remembered")
+
+    print("5. a Sonos player lands in its room, once, never over a person")
+    # The service's target list as GET /snapcast/clients gives it for a Sonos
+    # target added in the Hardware Manager (2026-10-22): area_id carried.
+    CLIENTS.append({"id": "sonos-rincon-38420bd4040401400", "name": "Showroom Announcement",
+                    "enabled": True, "area_id": "showroom"})
+    CLIENTS.append({"id": "sonos-rincon-542a1b56c54c01400", "name": "Office Announcement",
+                    "enabled": True, "area_id": "office"})
+    sonos = []
+    await mp.async_setup_entry(hass, Entry({}), lambda ents: sonos.extend(ents))
+    by = {e._cid: e for e in sonos}
+    for e in sonos:
+        e.hass, e.entity_id = hass, "media_player." + e._cid.replace("-", "_").replace("#", "_")
+        ENTITY_REG.entries[e.entity_id] = RegEntry(e.entity_id)
+    ENTITY_REG.entries[by["snapclient-announcement-1#11"].entity_id].area_id = "kitchen"
+    for e in sonos:
+        await e.async_added_to_hass()
+    show = ENTITY_REG.entries[by["sonos-rincon-38420bd4040401400"].entity_id]
+    check(show.area_id == "showroom", "the Sonos player is placed in its room: %r" % show.area_id)
+    check(not [u for u in ENTITY_REG.updates if "38420b" not in u[0]],
+          "no other player is touched: %r" % ENTITY_REG.updates)
+    off = ENTITY_REG.entries[by["sonos-rincon-542a1b56c54c01400"].entity_id]
+    check(off.area_id is None, "a room Ctrlable Pro does not have is not invented")
+    show.area_id = None                           # a person takes it out of the room
+    ENTITY_REG.updates.clear()
+    await by["sonos-rincon-38420bd4040401400"].async_added_to_hass()   # the next reload
+    check(show.area_id is None and not ENTITY_REG.updates, "and it stays where the person put it")
+    moved = RegEntry("media_player.moved", area_id="kitchen")
+    ENTITY_REG.entries["media_player.moved"] = moved
+    check(mp.place_in_area(hass, "media_player.moved", "showroom") == "already in a room" and moved.area_id == "kitchen",
+          "a player already in a room keeps it")
+    check(not any(e._area_id for e in sonos if not e._cid.startswith("sonos-")),
+          "players with no room given are left alone")
 
 
 asyncio.run(main())

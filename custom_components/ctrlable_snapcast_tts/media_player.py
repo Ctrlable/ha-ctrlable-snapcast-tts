@@ -128,8 +128,39 @@ async def async_setup_entry(
         room = room_name(cid, c.get("name") or "", taken)
         taken.add(room)
         vb = voicebus.get(cid) or {}
-        players.append(AnnouncementPlayer(client, coalescer, cid, room, vb.get("volume")))
+        players.append(AnnouncementPlayer(client, coalescer, cid, room, vb.get("volume"),
+                                          area_id=c.get("area_id") or ""))
     async_add_entities(players)
+
+
+def place_in_area(hass, entity_id: str, area_id: str) -> str:
+    """Put a new announcement player in the room the service says it is in.
+
+    ONCE, AND NEVER OVER A PERSON (2026-10-22). A Sonos speaker added in the
+    Hardware Manager is given its room there; its player should land in that
+    room so announcing to the room reaches it. But a player somebody has
+    placed -- or deliberately taken out of a room -- is theirs: so it is placed
+    only while it has no area, and only the first time (a flag in the entity's
+    own options), never again after. Returns what it did, for the log.
+    """
+    from homeassistant.helpers import area_registry as ar  # noqa: PLC0415
+    from homeassistant.helpers import entity_registry as er  # noqa: PLC0415
+    if not area_id:
+        return "no room given"
+    reg = er.async_get(hass)
+    ent = reg.async_get(entity_id)
+    if ent is None:
+        return "not in the entity registry"
+    if (ent.options.get(DOMAIN) or {}).get("area_placed"):
+        return "placed before"
+    if ent.area_id:
+        reg.async_update_entity_options(entity_id, DOMAIN, {"area_placed": ent.area_id})
+        return "already in a room"
+    if ar.async_get(hass).async_get_area(area_id) is None:
+        return "no such room in Ctrlable Pro"
+    reg.async_update_entity(entity_id, area_id=area_id)
+    reg.async_update_entity_options(entity_id, DOMAIN, {"area_placed": area_id})
+    return "placed"
 
 
 class AnnouncementPlayer(MediaPlayerEntity):
@@ -139,13 +170,29 @@ class AnnouncementPlayer(MediaPlayerEntity):
     _attr_icon = "mdi:bullhorn"
     _attr_supported_features = FEATURES
 
-    def __init__(self, client, coalescer: Coalescer, client_id: str, room: str, volume) -> None:
+    def __init__(self, client, coalescer: Coalescer, client_id: str, room: str, volume,
+                 area_id: str = "") -> None:
         self._client, self._coalescer, self._cid = client, coalescer, client_id
+        self._area_id = area_id
         self._attr_name = f"{room} announcements"
         self._attr_unique_id = f"announce_{client_id}"
         self._attr_state = MediaPlayerState.IDLE
         self._attr_volume_level = (volume / 100.0) if isinstance(volume, (int, float)) else None
         self._attr_extra_state_attributes = {"announcement_target": client_id}
+
+    async def async_added_to_hass(self) -> None:
+        parent = getattr(super(), "async_added_to_hass", None)
+        if parent is not None:
+            await parent()
+        if self._area_id:
+            try:
+                did = place_in_area(self.hass, self.entity_id, self._area_id)
+            except Exception as exc:                             # noqa: BLE001 -- never fail setup over it
+                did = "failed: %s" % exc
+            if did == "placed":
+                _LOGGER.info("%s placed in area %s", self.entity_id, self._area_id)
+            else:
+                _LOGGER.debug("%s not placed in %s: %s", self.entity_id, self._area_id, did)
 
     async def async_play_media(self, media_type: str, media_id: str, **kwargs: Any) -> None:
         url = await self._resolve(media_id)
