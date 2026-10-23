@@ -80,9 +80,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if hass.state == CoreState.running:
         entry.async_create_background_task(hass, _push_roster(), "ctrlable_roster_push")
     else:
-        entry.async_on_unload(
-            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _push_roster)
-        )
+        # A run-once listener removes itself when it fires; removing it again
+        # on unload logs "Unable to remove unknown job listener" on every
+        # reload after startup (seen 2026-10-22). Remove it only if unfired.
+        fired = [False]
+
+        async def _on_started(_event=None) -> None:
+            fired[0] = True
+            await _push_roster()
+
+        remove_started = hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _on_started)
+        entry.async_on_unload(lambda: None if fired[0] else remove_started())
 
     # Re-push when the roster's CONTENT changes, which is not the same thing as
     # the roster's MEMBERSHIP changing.
