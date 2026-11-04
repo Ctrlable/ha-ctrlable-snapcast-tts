@@ -216,7 +216,8 @@ psram:
 # Enable Home Assistant API
 api:
   encryption:
-    key: /5jWV/v8fsARJGhs5Hy9VyD5Ljm1rCFm48elbU56bbc=
+    # In the ESPHome add-on's secrets.yaml, never in this (public) repo.
+    key: !secret cores3_api_key
   # Diagnostic: record mic / speaker reference / mic after the canceller to
   # host:port (raw int16 x3 at 16 kHz; tools/duplex_i2s/). Idle otherwise.
   actions:
@@ -265,6 +266,27 @@ logger:
 #
 # Acts only on a CHANGE, so a reply that never says it costs two calls in total.
 interval:
+  # --- Ctrlable: API watchdog ---
+  # From 2026-11-02 00:58 this unit hung up on every API connection (Ctrlable
+  # Pro retried once a minute: "EOF received") for two days and never rebooted:
+  # the api component's own reboot_timeout runs inside that component. This
+  # one does not. No client for 15 minutes (the same as reboot_timeout) -> reboot.
+  - interval: 30s
+    then:
+      - if:
+          condition:
+            api.connected:
+          then:
+            - lambda: id(api_last_ok_ms) = millis();
+          else:
+            - if:
+                condition:
+                  lambda: return millis() - id(api_last_ok_ms) > 15UL * 60UL * 1000UL;
+                then:
+                  - logger.log:
+                      level: ERROR
+                      format: "API watchdog: no Ctrlable Pro connection for 15 min; rebooting"
+                  - lambda: App.safe_reboot();
   # --- Ctrlable: wake word watchdog ---
   # micro_wake_word.stop() only flags a stop, and the engine still reports
   # running until its loop acts on it, so a start() in that window is dropped
@@ -337,6 +359,11 @@ interval:
             - logger.log: "stop word disarmed: the answer is about to say it"
 
 globals:
+  # --- Ctrlable: last moment an API client was connected (API watchdog) ---
+  - id: api_last_ok_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
   # --- Ctrlable: which wake models were on before a Regular-mode answer ---
   # During a local answer only "stop" runs (the canceller needs the CPU, and
   # every other word is ignored while responding anyway); restored after.
@@ -860,7 +887,7 @@ micro_wake_word:
                 - script.execute:
                     id: play_sound
                     priority: true
-                    sound_file: !lambda return id(wake_word_triggered_sound);
+                    sound_file: !lambda return const_cast<audio::AudioFile*>(id(wake_word_triggered_sound));
                 - wait_until:
                     condition:
                       media_player.is_announcing:
@@ -1112,7 +1139,7 @@ voice_assistant:
                 - script.execute:
                     id: play_sound
                     priority: true
-                    sound_file: !lambda return id(error_cloud_expired);
+                    sound_file: !lambda return const_cast<audio::AudioFile*>(id(error_cloud_expired));
               else:
                 - homeassistant.service:
                     service: ctrlable_snapcast_tts.chime
@@ -1195,7 +1222,7 @@ switch:
     restore_mode: RESTORE_DEFAULT_OFF
     on_turn_off:
         - microphone.unmute: i2s_mic
-        - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
+        - script.execute: set_idle_or_mute_phase
         - script.execute: draw_display
         
     on_turn_on:
@@ -1464,10 +1491,13 @@ touchscreen:
                     }
                     ESP_LOGD("touch", "native %d,%d -> screen %d,%d", tx, ty, x, y);
                     int w = id(m5cores3_lcd).get_width(), h = id(m5cores3_lcd).get_height();
+                    // Not-ready too: the mute button must work without Ctrlable Pro
+                    // (Mic only streams to the server whether or not it is there).
                     return x >= w - 70 && y >= h - 70
                         && (id(voice_assistant_phase) == ${voice_assist_idle_phase_id}
                          || id(voice_assistant_phase) == ${voice_assist_muted_phase_id}
-                         || id(voice_assistant_phase) == ${voice_assist_listening_phase_id});
+                         || id(voice_assistant_phase) == ${voice_assist_listening_phase_id}
+                         || id(voice_assistant_phase) == ${voice_assist_not_ready_phase_id});
                 then:
                   - switch.toggle: mute
 
@@ -1777,22 +1807,30 @@ script:
       - delay: ${screen_timeout}
       # Only ever sleep from a resting phase. Without this a long answer would
       # go dark mid-sentence, and the countdown is not restarted while the
-      # phase holds steady.
+      # phase holds steady. Not-ready (Ctrlable Pro unreachable) rests too: on
+      # 2026-11-02 the API stopped taking connections and the family room's
+      # screen stayed lit for two days -- in Mic only the device was working
+      # all along, its conversation runs on the server.
       - if:
           condition:
             lambda: |-
               return id(voice_assistant_phase) == ${voice_assist_idle_phase_id}
-                  || id(voice_assistant_phase) == ${voice_assist_muted_phase_id};
+                  || id(voice_assistant_phase) == ${voice_assist_muted_phase_id}
+                  || id(voice_assistant_phase) == ${voice_assist_not_ready_phase_id};
           then:
             - light.turn_off: lcd_backlight
 
+  # Unmuted with no Ctrlable Pro subscribed is not-ready, not idle: unmuting
+  # while it was unreachable used to fake an idle device.
   - id: set_idle_or_mute_phase
     then:
       - if:
           condition:
             switch.is_off: mute
           then:
-            - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
+            - lambda: |-
+                id(voice_assistant_phase) = id(va).get_api_connection() != nullptr
+                    ? ${voice_assist_idle_phase_id} : ${voice_assist_not_ready_phase_id};
           else:
             - lambda: id(voice_assistant_phase) = ${voice_assist_muted_phase_id};
 

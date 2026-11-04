@@ -223,3 +223,6 @@ __marimo__/
 
 # ESPHome build cache (70MB+, regenerated on every build)
 esphome/.esphome/
+
+# ESPHome secrets (API keys) -- the add-on keeps them
+esphome/secrets.yaml
