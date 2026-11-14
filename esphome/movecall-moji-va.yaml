@@ -375,12 +375,12 @@ micro_wake_word:
     gain_factor: 2
   stop_after_detection: false
   models:
-    # OUR FAR-FIELD RETRAIN (2026-10-11, ctrlable-wakewords hey_maya_ff), local
-    # file in esphome/models/. Scored on 17 real far-field "Hey Maya"s recorded
-    # on beta: 15/17 at 0.90 with 0 false wakes (highest non-wake 0.87, TV),
-    # where the August model managed 8/17 and spiked falsely. Same model as
-    # the XVF3800.
-    - model: models/hey_maya_ff.json
+    # HOUSE MODEL ROUND 2 (2026-11-01, ctrlable-wakewords hey_maya_house2):
+    # the far-field model fine-tuned on real house audio. On 46 min of held-out
+    # house audio: 18/19 real "Hey Maya" and 0 false wakes at 0.97 (far-field:
+    # 14/19 and 26 false); 0 false on the Bedroom 2 piano. Same model as the
+    # beta LVAs. Was models/hey_maya_ff.json (backup .bak-20261101-prehouse2).
+    - model: models/hey_maya_house2.json
       id: hey_maya
     # Trained 2026-08-11 at 30000 samples: 4.8% miss at ZERO false accepts/hour
     # on the quantized streaming model. The 2000-sample first attempt missed 11%
@@ -745,7 +745,7 @@ voice_assistant:
                 - script.execute:
                     id: play_sound
                     priority: true
-                    sound_file: !lambda return id(error_cloud_expired);
+                    sound_file: !lambda return const_cast<audio::AudioFile*>(id(error_cloud_expired));
               else:
                 - homeassistant.service:
                     service: ctrlable_snapcast_tts.chime
@@ -847,7 +847,7 @@ script:
             - script.execute:
                 id: play_sound
                 priority: true
-                sound_file: !lambda return id(wake_word_triggered_sound);
+                sound_file: !lambda return const_cast<audio::AudioFile*>(id(wake_word_triggered_sound));
             # play_sound now waits up to 0.5 s for the mic to free the bus
             # before it plays, so allow for that here.
             - wait_until:
@@ -1306,7 +1306,7 @@ select:
       # Note probability cutoffs are set as a quantized uint8 value, each comment has the corresponding floating point cutoff
       # False Accepts per Hour values are tested against all units and channels from the Dinner Party Corpus.
       # These cutoffs apply only to the specific models included in the firmware:
-      # hey_maya_ff@ctrlable-20261011, okay_maya@ctrlable-20260811.
+      # hey_maya_house2@ctrlable-20261101, okay_maya@ctrlable-20260811.
       #
       # THE hey_maya NUMBERS ARE NOT DipCo FIGURES -- they
       # come from scoring the far-field model on 17 real far-field wakes plus
@@ -1319,13 +1319,13 @@ select:
       # are therefore directly comparable to upstream's DipCo ones.
       lambda: |-
         if (x == "Slightly sensitive") {
-          id(hey_maya).set_probability_cutoff(235);     // 0.92 - far-field manifest default
+          id(hey_maya).set_probability_cutoff(247);     // 0.97 - house2, same as the beta LVAs
           id(okay_maya).set_probability_cutoff(252);    // 0.99 -> 4.77% miss, 0.000 FAPH (measured)
         } else if (x == "Moderately sensitive") {
-          id(hey_maya).set_probability_cutoff(230);     // 0.90 - 15/17 real wakes, 0 false
+          id(hey_maya).set_probability_cutoff(242);     // 0.95 - house2: 18/19, 1 false on piano
           id(okay_maya).set_probability_cutoff(250);    // 0.98 -> 3.97% miss, 0.187 FAPH (measured)
         } else if (x == "Very sensitive") {
-          id(hey_maya).set_probability_cutoff(217);     // 0.85 - just under the 0.87 TV peak
+          id(hey_maya).set_probability_cutoff(230);     // 0.90 - house2: 19/19, 2 false on piano
           id(okay_maya).set_probability_cutoff(242);    // 0.95 -> 2.80% miss, 0.562 FAPH (measured)
         }
 
@@ -1619,3 +1619,6 @@ light:
           update_interval: 1500ms
           min_brightness: 20%
           max_brightness: 100%
+
+packages:
+  slot_size: !include packages/ctrlable_slot_size.yaml

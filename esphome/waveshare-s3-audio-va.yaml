@@ -805,7 +805,7 @@ voice_assistant:
                 - script.execute:
                     id: play_sound
                     priority: true
-                    sound_file: !lambda return id(error_cloud_expired);
+                    sound_file: !lambda return const_cast<audio::AudioFile*>(id(error_cloud_expired));
               else:
                 - homeassistant.service:
                     service: ctrlable_snapcast_tts.chime
@@ -907,7 +907,7 @@ script:
             - script.execute:
                 id: play_sound
                 priority: true
-                sound_file: !lambda return id(wake_word_triggered_sound);
+                sound_file: !lambda return const_cast<audio::AudioFile*>(id(wake_word_triggered_sound));
             # play_sound now waits up to 0.5 s for the mic to free the bus
             # before it plays, so allow for that here.
             - wait_until:
@@ -1666,3 +1666,6 @@ light:
           name: Scan
           move_interval: 90ms
           scan_width: 2
+
+packages:
+  slot_size: !include packages/ctrlable_slot_size.yaml

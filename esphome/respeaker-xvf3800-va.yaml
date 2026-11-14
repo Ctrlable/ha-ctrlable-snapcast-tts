@@ -1905,7 +1905,12 @@ micro_wake_word:
     # 0.94 measured rather than guessed. Replaces okay_nabu -- micro_wake_word
     # runs every model on every frame, so this keeps the CPU cost flat.
     #
-    - model: https://raw.githubusercontent.com/Ctrlable/ha-ctrlable-snapcast-tts/69e35f58eeede8899d531d8c8148bdfadc99009c/esphome/models/hey_maya.json
+    # 2026-10-12: FAR-FIELD retrain (room RIRs + room noise, 30000 samples),
+    # local file in models/. Scored on real XVF recordings: 15/17 wakes at
+    # 0.9 with no false wake (old model 8/17 at 0.94); the highest non-wake
+    # score seen was 0.87, so the cutoffs below stay at 0.85 or above.
+    # Previous model: ha-ctrlable-snapcast-tts@69e35f5 esphome/models/hey_maya.json
+    - model: models/hey_maya_ff.json
       id: hey_maya
     # Trained 2026-08-11 at 30000 samples: 4.8% miss at ZERO false accepts/hour
     # on the quantized streaming model. The 2000-sample first attempt missed 11%
@@ -2127,17 +2132,17 @@ select:
       # are therefore directly comparable to upstream's DipCo ones.
       lambda: |-
         if (x == "Slightly sensitive") {
-          id(hey_maya).set_probability_cutoff(240);     // 0.94 - our manifest default
+          id(hey_maya).set_probability_cutoff(235);     // 0.92 - far-field manifest default
           id(okay_maya).set_probability_cutoff(252);    // 0.99 -> 4.77% miss, 0.000 FAPH (measured)
           id(hey_jarvis).set_probability_cutoff(247);   // 0.97 -> 0.563 FAPH on DipCo (Manifest's default)
           id(hey_mycroft).set_probability_cutoff(253);  // 0.99 -> 0.567 FAPH on DipCo
         } else if (x == "Moderately sensitive") {
-          id(hey_maya).set_probability_cutoff(217);     // 0.85 - scaled, not DipCo-measured
+          id(hey_maya).set_probability_cutoff(230);     // 0.90 - 15/17 real wakes, 0 false
           id(okay_maya).set_probability_cutoff(250);    // 0.98 -> 3.97% miss, 0.187 FAPH (measured)
           id(hey_jarvis).set_probability_cutoff(235);   // 0.92 -> 0.939 FAPH on DipCo
           id(hey_mycroft).set_probability_cutoff(242);  // 0.95 -> 1.502 FAPH on DipCo (Manifest's default)
         } else if (x == "Very sensitive") {
-          id(hey_maya).set_probability_cutoff(179);     // 0.70 - scaled, not DipCo-measured
+          id(hey_maya).set_probability_cutoff(217);     // 0.85 - just under the 0.87 TV peak
           id(okay_maya).set_probability_cutoff(242);    // 0.95 -> 2.80% miss, 0.562 FAPH (measured)
           id(hey_jarvis).set_probability_cutoff(212);   // 0.83 -> 1.502 FAPH on DipCo
           id(hey_mycroft).set_probability_cutoff(237);  // 0.93 -> 1.878 FAPH on DipCo

@@ -615,7 +615,7 @@ voice_assistant:
                 - script.execute:
                     id: play_sound
                     priority: true
-                    sound_file: !lambda return id(error_cloud_expired);
+                    sound_file: !lambda return const_cast<audio::AudioFile*>(id(error_cloud_expired));
               else:
                 - homeassistant.service:
                     service: ctrlable_snapcast_tts.chime
@@ -662,7 +662,7 @@ script:
             - script.execute:
                 id: play_sound
                 priority: true
-                sound_file: !lambda return id(wake_word_triggered_sound);
+                sound_file: !lambda return const_cast<audio::AudioFile*>(id(wake_word_triggered_sound));
             - wait_until:
                 condition:
                   media_player.is_announcing:
@@ -1263,3 +1263,6 @@ text_sensor:
           if (!mine && id(responding)) {
             id(finish_response).execute();
           }
+
+packages:
+  slot_size: !include packages/ctrlable_slot_size.yaml

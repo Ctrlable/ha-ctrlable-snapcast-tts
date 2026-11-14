@@ -1,0 +1,41 @@
+# --- Ctrlable: firmware room left on this board (2026-11-01) ---------------
+#
+#   packages:
+#     slot_size: !include packages/ctrlable_slot_size.yaml
+#
+# WHY. These boards were first installed from different images, so their
+# partition tables differ and the build's own "Flash: x of y" figure is the
+# layout in the yaml, not the one on the chip (OTA never rewrites it). An
+# update that does not fit is refused and the board keeps running, but you
+# only learn it at flash time. These two sensors show it in Home Assistant
+# ahead of time. If "Firmware room left" gets small, trim the build (unused
+# wake models, web_server, display assets) or re-flash the partition table
+# once over USB.
+#
+# NOT ON THE CORES3: its first build with this package panicked within 60 s
+# and the bootloader rolled it back (2026-11-01, cause not captured; suspect
+# esp_image_verify on the loop stack). Its debug: component already prints
+# the partition table: app slots 0x7C0000 (7936 KB).
+esphome:
+  includes:
+    - packages/ctrlable_slot_size.h
+
+sensor:
+  - platform: template
+    name: "App slot size"
+    id: ctrlable_app_slot_kb
+    unit_of_measurement: KB
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    icon: mdi:memory
+    update_interval: 6h
+    lambda: return ctrlable_slot::next_slot_kb();
+  - platform: template
+    name: "Firmware room left"
+    id: ctrlable_fw_room_kb
+    unit_of_measurement: KB
+    accuracy_decimals: 0
+    entity_category: diagnostic
+    icon: mdi:memory
+    update_interval: 6h
+    lambda: return ctrlable_slot::next_slot_kb() - ctrlable_slot::running_image_kb();
