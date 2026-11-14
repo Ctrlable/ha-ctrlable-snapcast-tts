@@ -124,30 +124,7 @@ esphome:
     # reference) at 0 dB: it is a line-level copy of the DAC output.
     - priority: 200
       then:
-        - lambda: |-
-            auto *adc = id(es7210_adc);
-            auto set_gain = [adc](uint8_t reg, uint8_t idx) {
-              uint8_t g = 0;
-              if (adc->read_byte(reg, &g))
-                adc->write_byte(reg, (g & ~0x1F) | 0x10 | idx);
-            };
-            uint8_t c = 0;
-            if (adc->read_byte(0x01, &c))
-              adc->write_byte(0x01, c & ~0x1F);   // ADC1-4 and MIC1-4 clocks on
-            adc->write_byte(0x06, 0x00);          // nothing powered down
-            adc->write_byte(0x40, 0x43);
-            adc->write_byte(0x4B, 0x00);          // MIC1/2 power
-            adc->write_byte(0x4C, 0x00);          // MIC3/4 power
-            adc->write_byte(0x11, 0x60);          // 16-bit, I2S
-            adc->write_byte(0x12, 0x02);          // TDM
-            set_gain(0x43, 6);                    // MIC1 18 dB
-            set_gain(0x44, 6);                    // MIC2 18 dB
-            set_gain(0x45, 0);                    // MIC3  0 dB (reference)
-            adc->write_byte(0x00, 0x71);
-            adc->write_byte(0x00, 0x41);
-            uint8_t r01 = 0, r06 = 0, r12 = 0;
-            adc->read_byte(0x01, &r01); adc->read_byte(0x06, &r06); adc->read_byte(0x12, &r12);
-            ESP_LOGI("duplex", "ES7210 TDM: 01=%02X 06=%02X 12=%02X", r01, r06, r12);
+        - script.execute: es7210_init
     - priority: 600
       then:
         - delay: 30s
@@ -223,6 +200,9 @@ logger:
   level: DEBUG
 
 button:
+  - platform: restart
+    name: "Restart"
+    entity_category: diagnostic
   - platform: factory_reset
     id: factory_reset_btn
     internal: true
@@ -831,6 +811,52 @@ voice_assistant:
     - lambda: id(voice_assistant_phase) = ${voice_assist_timer_finished_phase_id};
     
 script:
+  # --- Ctrlable: ES7210 start (boot) and repair (the 30 s check below) ---
+  - id: es7210_init
+    mode: queued
+    then:
+      - lambda: |-
+          auto *adc = id(es7210_adc);
+          auto set_gain = [adc](uint8_t reg, uint8_t idx) {
+            uint8_t g = 0;
+            if (adc->read_byte(reg, &g))
+              adc->write_byte(reg, (g & ~0x1F) | 0x10 | idx);
+          };
+          uint8_t c = 0;
+          if (adc->read_byte(0x01, &c))
+            adc->write_byte(0x01, c & ~0x1F);   // ADC1-4 and MIC1-4 clocks on
+          adc->write_byte(0x06, 0x00);          // nothing powered down
+          adc->write_byte(0x40, 0x43);
+          adc->write_byte(0x4B, 0x00);          // MIC1/2 power
+          adc->write_byte(0x4C, 0x00);          // MIC3/4 power
+          adc->write_byte(0x11, 0x60);          // 16-bit, I2S
+          adc->write_byte(0x12, 0x02);          // TDM
+          set_gain(0x43, id(mic_pga_idx));      // MIC1, 18 dB (30 dB in Mic only)
+          set_gain(0x44, id(mic_pga_idx));      // MIC2, same
+          set_gain(0x45, 0);                    // MIC3  0 dB (reference)
+          adc->write_byte(0x00, 0x71);
+          adc->write_byte(0x00, 0x41);
+          uint8_t r01 = 0, r06 = 0, r12 = 0;
+          adc->read_byte(0x01, &r01); adc->read_byte(0x06, &r06); adc->read_byte(0x12, &r12);
+          ESP_LOGI("duplex", "ES7210 TDM: 01=%02X 06=%02X 12=%02X", r01, r06, r12);
+
+  # --- Ctrlable: MIC1/2 gain for the Device mode ---
+  # 18 dB while the board plays its own chime (24 dB clipped it, 2026-10-18).
+  # Mic only: the board's speaker is silent, so 30 dB. Bedroom 1, 2026-11-14:
+  # at 18 dB "Hey Maya" from 1 ft reached the server at -54 dBFS and its
+  # wake word went one detection in four days.
+  - id: es7210_set_gain
+    mode: queued
+    then:
+      - lambda: |-
+          id(mic_pga_idx) = id(mode_index) == 2 ? 10 : 6;
+          auto *adc = id(es7210_adc);
+          for (uint8_t reg : {(uint8_t) 0x43, (uint8_t) 0x44}) {
+            uint8_t g = 0;
+            if (adc->read_byte(reg, &g))
+              adc->write_byte(reg, (g & ~0x1F) | 0x10 | id(mic_pga_idx));
+          }
+          ESP_LOGI("duplex", "ES7210 MIC1/2 gain %d dB", id(mic_pga_idx) * 3);
   # --- Ctrlable: what the LED ring shows for each state ---
   # 0 starting, 1 ready, 2 awake, 3 listening, 4 thinking, 5 replying,
   # 6 microphone off, 7 error, 8 no Wi-Fi, 9 no server -- the faces' steps.
@@ -1085,6 +1111,7 @@ script:
           static const char *const NAMES[] = {"Regular", "Snapcast", "Mic only"};
           ESP_LOGI("mode", "Device mode: %s", NAMES[id(mode_index) % 3]);
           id(answer_speaker).set_passthrough(id(mode_index) == 0);
+      - script.execute: es7210_set_gain
       - if:
           condition:
             lambda: return id(mode_index) == 2;
@@ -1377,6 +1404,28 @@ select:
 # "are we inside a window now?" is far less fragile than a computed delay chain.
 # Acts only on a CHANGE, so a reply that never says it costs two calls total.
 interval:
+  # --- Ctrlable: is the ES7210 still set up the way we left it? ---
+  # It is configured once at boot and nothing writes it afterwards, so a chip
+  # reset (brownout, bus glitch) would leave the mic wrong until a reboot,
+  # silently. Read back clocks, power, TDM and the MIC1/2 gain; on a mismatch,
+  # log what changed, redo the start and count it.
+  - interval: 30s
+    then:
+      - lambda: |-
+          auto *adc = id(es7210_adc);
+          uint8_t r01 = 0xFF, r06 = 0xFF, r12 = 0xFF, g1 = 0xFF, g2 = 0xFF;
+          bool ok = adc->read_byte(0x01, &r01) && adc->read_byte(0x06, &r06) &&
+                    adc->read_byte(0x12, &r12) && adc->read_byte(0x43, &g1) &&
+                    adc->read_byte(0x44, &g2);
+          const uint8_t want = 0x10 | id(mic_pga_idx);
+          if (ok && (r01 & 0x1F) == 0 && r06 == 0x00 && r12 == 0x02 &&
+              (g1 & 0x1F) == want && (g2 & 0x1F) == want)
+            return;
+          id(es7210_repairs)++;
+          ESP_LOGW("duplex", "ES7210 changed under us (read %s): 01=%02X 06=%02X 12=%02X 43=%02X 44=%02X, want gain %02X -- redoing its start (repair %d)",
+                   ok ? "ok" : "FAILED", r01, r06, r12, g1, g2, want, id(es7210_repairs));
+          id(es7210_init).execute();
+          id(mic_chip_repairs).publish_state(id(es7210_repairs));
   - interval: 250ms
     then:
       - if:
@@ -1450,6 +1499,15 @@ interval:
           }
 
 globals:
+  # --- Ctrlable: ES7210 MIC1/2 PGA step (3 dB each); set by es7210_set_gain ---
+  - id: mic_pga_idx
+    type: int
+    restore_value: no
+    initial_value: '6'
+  - id: es7210_repairs
+    type: int
+    restore_value: no
+    initial_value: '0'
   - id: led_step
     type: int
     initial_value: '-1'
@@ -1569,6 +1627,30 @@ mdns:
         led: "1"
 
 text_sensor:
+  # --- Ctrlable: why the board last started (power-on, brownout, panic, ...) ---
+  - platform: template
+    name: "Last reset reason"
+    entity_category: diagnostic
+    icon: mdi:restart-alert
+    update_interval: never
+    lambda: |-
+      switch (esp_reset_reason()) {
+        case ESP_RST_POWERON: return {"Power on"};
+        case ESP_RST_SW: return {"Software restart"};
+        case ESP_RST_PANIC: return {"Crash (panic)"};
+        case ESP_RST_INT_WDT: return {"Interrupt watchdog"};
+        case ESP_RST_TASK_WDT: return {"Task watchdog"};
+        case ESP_RST_WDT: return {"Other watchdog"};
+        case ESP_RST_DEEPSLEEP: return {"Deep sleep"};
+        case ESP_RST_BROWNOUT: return {"Brownout (power dip)"};
+        case ESP_RST_EXT: return {"Reset pin"};
+        default: return {"Unknown"};
+      }
+    on_raw_value:
+      then:
+        - logger.log:
+            format: "last reset reason: %s"
+            args: ['x.c_str()']
   # Who is listening right now: "10.1.8.174:46001 (asr)", or empty.
   - platform: template
     name: "RTP mic client"
@@ -1669,3 +1751,18 @@ light:
 
 packages:
   slot_size: !include packages/ctrlable_slot_size.yaml
+
+# --- Ctrlable: diagnostics (2026-11-14) ---
+sensor:
+  - platform: uptime
+    name: "Uptime"
+    entity_category: diagnostic
+  - platform: template
+    name: "Mic chip repairs"
+    id: mic_chip_repairs
+    entity_category: diagnostic
+    icon: mdi:microphone-settings
+    accuracy_decimals: 0
+    state_class: total_increasing
+    update_interval: never
+    lambda: return id(es7210_repairs);
