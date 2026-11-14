@@ -1632,7 +1632,7 @@ text_sensor:
     name: "Last reset reason"
     entity_category: diagnostic
     icon: mdi:restart-alert
-    update_interval: never
+    update_interval: 6h   # a polled template publishes once at boot, then every 6 h
     lambda: |-
       switch (esp_reset_reason()) {
         case ESP_RST_POWERON: return {"Power on"};
@@ -1764,5 +1764,5 @@ sensor:
     icon: mdi:microphone-settings
     accuracy_decimals: 0
     state_class: total_increasing
-    update_interval: never
+    update_interval: 6h   # 0 from boot; a repair publishes at once
     lambda: return id(es7210_repairs);
