@@ -47,6 +47,7 @@
 // mic and the refusal says who to go and look at. The SAME host may take over
 // (a restarted manager reconnects before its old connection has timed out).
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -256,6 +257,52 @@ class SessionTable {
   uint16_t ref_port_{0};
   bool enabled_{true};
   Session session_;
+};
+
+// The device's few control-connection slots, and when each last heard from.
+//
+// WHY (Pinecrest, 2026-11-20). The server froze and was power-cycled. Its
+// control connections died without a FIN, and a connection that never closes
+// held its slot forever: the session timed out after 30 s, the slot did not.
+// With both slots held by dead connections every new connect was closed at
+// once, and three rooms stayed deaf until each mic was rebooted by hand.
+//
+// So a connection that goes quiet is dropped (the manager sends KEEPALIVE
+// every 10 s, so QUIET_MS is several missed beats), and a new connection that
+// finds every slot taken replaces the one quiet longest once that one has
+// been quiet EVICT_AFTER_MS -- the server is usually back before QUIET_MS.
+// A live manager is never displaced: it is heard from every 10 s.
+template<size_t N> class ConnSlots {
+ public:
+  static constexpr uint32_t QUIET_MS = 45000;
+  static constexpr uint32_t EVICT_AFTER_MS = 15000;
+
+  // Where a new connection goes: a free slot, else the slot quiet longest if
+  // it has been quiet EVICT_AFTER_MS (the caller closes it first), else -1.
+  int place(uint32_t now) const {
+    int quietest = -1;
+    for (size_t i = 0; i < N; i++) {
+      if (!this->used_[i])
+        return (int) i;
+      if (quietest < 0 || now - this->heard_[i] > now - this->heard_[quietest])
+        quietest = (int) i;
+    }
+    if (quietest >= 0 && now - this->heard_[quietest] >= EVICT_AFTER_MS)
+      return quietest;
+    return -1;
+  }
+  bool used(size_t i) const { return this->used_[i]; }
+  void open(size_t i, uint32_t now) {
+    this->used_[i] = true;
+    this->heard_[i] = now;
+  }
+  void heard(size_t i, uint32_t now) { this->heard_[i] = now; }
+  void closed(size_t i) { this->used_[i] = false; }
+  bool quiet(size_t i, uint32_t now) const { return this->used_[i] && now - this->heard_[i] >= QUIET_MS; }
+
+ private:
+  bool used_[N] {};
+  uint32_t heard_[N] {};
 };
 
 }  // namespace rtp_mic_core

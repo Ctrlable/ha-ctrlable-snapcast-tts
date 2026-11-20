@@ -100,6 +100,9 @@ class RtpMic : public Component {
   // closed without a word. This is a mic on a LAN, not a server farm.
   static constexpr size_t MAX_CONNS = 2;
   Conn conns_[MAX_CONNS];
+  rtp_mic_core::ConnSlots<MAX_CONNS> slots_;  // last heard per slot: dead peers are dropped
+  size_t slot_of_(const Conn &c) const { return (size_t) (&c - this->conns_); }
+  void drop_quiet_();
 
   int sock_{-1};
   std::mutex addr_lock_;

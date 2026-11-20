@@ -183,6 +183,65 @@ int main() {
     CHECK(t.current().active && t.current().port == 46000, "LED never touches the stream");
   }
 
+  // --- connection slots: a dead peer must not hold a slot forever ---------
+  // Pinecrest 2026-11-20: the server froze, its two control connections died
+  // without a FIN, and the mics closed every new connect for good (three
+  // rooms deaf until rebooted by hand).
+  {
+    using Slots = ConnSlots<2>;
+    const uint32_t QUIET = Slots::QUIET_MS, EVICT = Slots::EVICT_AFTER_MS;
+
+    Slots s;
+    CHECK(s.place(0) == 0, "first connection takes the first free slot");
+    s.open(0, 0);
+    CHECK(s.place(0) == 1, "second takes the other free slot");
+    s.open(1, 0);
+    s.closed(0);
+    CHECK(s.place(5) == 0, "a closed slot is free again");
+
+    // The incident: both slots held by connections that went silent at t0.
+    const uint32_t t0 = 1000000;
+    Slots crash;
+    crash.open(0, t0 - 4000);  // the session, last KEEPALIVE 4 s before the freeze
+    crash.open(1, t0 - 9000);  // a second connection, quiet a bit longer
+    int first_in = -1;
+    uint32_t when = 0;
+    for (uint32_t t = t0 + 3000; t < t0 + 120000 && first_in < 0; t += 3000) {  // server retries every 3 s
+      first_in = crash.place(t);
+      when = t;
+    }
+    CHECK(first_in == 1, "the slot quiet longest is the one given up");
+    CHECK(first_in >= 0 && when - (t0 - 9000) >= EVICT && when - t0 < EVICT,
+          "the restarted server gets in within EVICT_AFTER_MS of the freeze, not never");
+    CHECK(!crash.quiet(0, t0 + 3000) && crash.quiet(0, t0 - 4000 + QUIET),
+          "with nobody reconnecting, a dead connection is still dropped after QUIET_MS");
+    CHECK(!crash.quiet(0, t0 - 4000 + QUIET - 1), "...and not a millisecond before");
+
+    // A live manager (KEEPALIVE every 10 s) is never displaced or dropped.
+    Slots live;
+    live.open(0, 0);
+    live.open(1, 0);
+    bool ever_quiet = false, ever_placed = false;
+    for (uint32_t t = 10000; t <= 4u * 3600u * 1000u; t += 10000) {
+      live.heard(0, t);
+      live.heard(1, t);
+      ever_quiet |= live.quiet(0, t + 9999) || live.quiet(1, t + 9999);
+      ever_placed |= live.place(t + 9999) >= 0;
+    }
+    CHECK(!ever_quiet, "a manager that keeps talking is never dropped (4 h)");
+    CHECK(!ever_placed, "a newcomer cannot push out live connections");
+
+    // millis() wraps every 49.7 days; the timeouts must survive it.
+    Slots wrap;
+    const uint32_t before = 0xFFFFFFFFu - 2000;
+    wrap.open(0, before);
+    wrap.open(1, before);
+    CHECK(!wrap.quiet(0, before + 5000), "no false drop across the millis() wrap");
+    CHECK(wrap.quiet(0, before + QUIET), "quiet across the wrap is still noticed");
+    CHECK(wrap.place(before + 5000) == -1 && wrap.place(before + EVICT) >= 0, "eviction works across the wrap");
+    CHECK(!Slots().quiet(0, QUIET * 2), "an unused slot is never 'quiet'");
+  }
+
   if (failures) {
     std::printf("%d failure(s)\n", failures);
     return 1;

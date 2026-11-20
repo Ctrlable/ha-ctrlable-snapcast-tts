@@ -252,18 +252,23 @@ void RtpMic::accept_() {
   const int fd = lwip_accept(this->listen_fd_, reinterpret_cast<struct sockaddr *>(&peer), &len);
   if (fd < 0)
     return;
-  Conn *slot = nullptr;
-  for (auto &c : this->conns_) {
-    if (c.fd < 0) {
-      slot = &c;
-      break;
-    }
-  }
-  if (slot == nullptr) {
+  const uint32_t now = millis();
+  const int idx = this->slots_.place(now);
+  if (idx < 0) {
     lwip_close(fd);
     return;
   }
+  Conn *slot = &this->conns_[idx];
+  if (slot->fd >= 0) {
+    // Every slot taken and this one silent for a while: its peer is gone
+    // (a server that crashed sends no FIN). The newcomer gets the slot.
+    ESP_LOGW(TAG, "%s silent %u s; dropped to make room", slot->ip_text.c_str(),
+             (unsigned) (rtp_mic_core::ConnSlots<MAX_CONNS>::EVICT_AFTER_MS / 1000));
+    if (this->close_(*slot))
+      this->apply_session_();
+  }
   set_nonblocking(fd);
+  this->slots_.open((size_t) idx, now);
   slot->fd = fd;
   slot->ip = peer.sin_addr.s_addr;
   char text[16];
@@ -275,11 +280,26 @@ void RtpMic::accept_() {
   ESP_LOGD(TAG, "control connection from %s", text);
 }
 
+// A connection that has said nothing for QUIET_MS is a dead peer (a live
+// manager sends KEEPALIVE every 10 s): close it so its slot is free again.
+void RtpMic::drop_quiet_() {
+  const uint32_t now = millis();
+  for (auto &c : this->conns_) {
+    if (c.fd < 0 || !this->slots_.quiet(this->slot_of_(c), now))
+      continue;
+    ESP_LOGW(TAG, "%s silent %u s; connection dropped", c.ip_text.c_str(),
+             (unsigned) (rtp_mic_core::ConnSlots<MAX_CONNS>::QUIET_MS / 1000));
+    if (this->close_(c))
+      this->apply_session_();
+  }
+}
+
 // True when this connection owned the session, i.e. the stream must stop.
 bool RtpMic::close_(Conn &c) {
   if (c.fd < 0)
     return false;
   lwip_close(c.fd);
+  this->slots_.closed(this->slot_of_(c));
   const bool dropped = this->sessions_.on_disconnect(c.fd);
   if (dropped)
     ESP_LOGI(TAG, "%s hung up; stream stopped", c.ip_text.c_str());
@@ -300,6 +320,7 @@ void RtpMic::serve_(Conn &c) {
     }
     if (n < 0)
       break;
+    this->slots_.heard(this->slot_of_(c), millis());
     c.buf.append(chunk, n);
     if (c.buf.size() > MAX_LINE && c.buf.find('\n') == std::string::npos) {
       if (this->close_(c) || changed)
@@ -378,6 +399,7 @@ void RtpMic::loop() {
     if (c.fd >= 0)
       this->serve_(c);
   }
+  this->drop_quiet_();
   if (this->sessions_.tick(millis())) {
     ESP_LOGW(TAG, "no keepalive for %u s; stream stopped", (unsigned) (rtp_mic_core::SessionTable::IDLE_TIMEOUT_MS / 1000));
     this->apply_session_();
