@@ -467,7 +467,7 @@ spi:
     mosi_pin: GPIO37
 
 external_components:
-  - source: github://m5stack/esphome-yaml/components
+  - source: github://m5stack/esphome-yaml  # its components/ dir (2026.11 rejects a path here)
     components: [axp2101, aw88298, aw9523b ]
     refresh: 0s
   # Ctrlable faces (Orb / Halo / Dot & Bar), shared with the round Waveshare.
@@ -1160,6 +1160,11 @@ voice_assistant:
     - script.execute: stop_wake_word
     - lambda: id(voice_assistant_phase) = ${voice_assist_not_ready_phase_id}; 
     - script.execute: draw_display
+
+button:
+  - platform: restart
+    name: "Restart"
+    entity_category: diagnostic
 
 switch:
   # --- Ctrlable: RTP mic service, on only in Mic only (set by Device mode) ---

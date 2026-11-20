@@ -236,6 +236,9 @@ logger:
     display.mipi_spi: INFO
 
 button:
+  - platform: restart
+    name: "Restart"
+    entity_category: diagnostic
   - platform: factory_reset
     id: factory_reset_btn
     internal: true
