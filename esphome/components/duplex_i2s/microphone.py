@@ -90,6 +90,9 @@ async def to_code(config):
         cg.add_define("USE_DUPLEX_I2S_AFE")
         cg.add(var.set_afe(fe.upper()))
         esp32.add_idf_component(name="espressif/esp-sr", ref="2.5.5")
+        # esp-dl 3.3.16 (2026-12-04) dropped cmake/compile_register.cmake, which
+        # esp-sr 2.5.5 includes (it asks for esp-dl ~3.3.12): pin the last good one
+        esp32.add_idf_component(name="espressif/esp-dl", ref="3.3.15")
     if config[CONF_ECHO_CANCELLATION]:
         if CONF_REFERENCE_SLOT not in config:
             raise cv.Invalid("echo_cancellation needs reference_slot")
@@ -97,6 +100,9 @@ async def to_code(config):
         cg.add(var.set_aec_mode(AEC_MODES[config[CONF_AEC_MODE]]))
         cg.add(var.set_aec_nlp(AEC_NLP[config[CONF_AEC_NLP]]))
         esp32.add_idf_component(name="espressif/esp-sr", ref="2.5.5")
+        # esp-dl 3.3.16 (2026-12-04) dropped cmake/compile_register.cmake, which
+        # esp-sr 2.5.5 includes (it asks for esp-dl ~3.3.12): pin the last good one
+        esp32.add_idf_component(name="espressif/esp-dl", ref="3.3.15")
     cg.add(var.set_level_log(config[CONF_LEVEL_LOG]))
     if config["aec_only_while_playing"]:
         cg.add(var.set_aec_only_while_playing(True))

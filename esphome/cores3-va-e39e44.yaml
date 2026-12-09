@@ -266,6 +266,20 @@ logger:
 #
 # Acts only on a CHANGE, so a reply that never says it costs two calls in total.
 interval:
+  # --- Ctrlable: Mic only never runs this board's own wake word (2026-12-08) ---
+  # In Mic only the room's assistant on the server hears the wake word from this
+  # mic. Several paths here (the stop-word arming when something plays on this
+  # board, the restart after an announcement) still started micro_wake_word, and
+  # the board then answered "Hey Maya" itself as well: two answers to one
+  # request, e.g. two different Christmas stories in the family room. Whatever
+  # starts it, stop it again within a quarter second.
+  - interval: 250ms
+    then:
+      - lambda: |-
+          if (id(mode_index) == 2 && id(mww).is_running()) {
+            ESP_LOGW("mic_only", "wake word engine running in Mic only; stopping it");
+            id(mww).stop();
+          }
   # --- Ctrlable: API watchdog ---
   # From 2026-11-02 00:58 this unit hung up on every API connection (Ctrlable
   # Pro retried once a minute: "EOF received") for two days and never rebooted:

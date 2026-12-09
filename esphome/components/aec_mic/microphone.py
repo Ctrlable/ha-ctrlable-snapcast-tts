@@ -68,3 +68,6 @@ async def to_code(config):
     cg.add(var.set_filter_length(config[CONF_FILTER_LENGTH]))
     cg.add(var.set_aec_mode(AEC_MODES[config[CONF_AEC_MODE]]))
     esp32.add_idf_component(name="espressif/esp-sr", ref="2.5.5")
+    # esp-dl 3.3.16 (2026-12-04) dropped cmake/compile_register.cmake, which
+    # esp-sr 2.5.5 includes (it asks for esp-dl ~3.3.12): pin the last good one
+    esp32.add_idf_component(name="espressif/esp-dl", ref="3.3.15")

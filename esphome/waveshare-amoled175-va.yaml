@@ -1398,6 +1398,20 @@ select:
 # "are we inside a window now?" is far less fragile than a computed delay chain.
 # Acts only on a CHANGE, so a reply that never says it costs two calls total.
 interval:
+  # --- Ctrlable: Mic only never runs this board's own wake word (2026-12-08) ---
+  # In Mic only the room's assistant on the server hears the wake word from this
+  # mic. Several paths here (the stop-word arming when something plays on this
+  # board, the restart after an announcement) still started micro_wake_word, and
+  # the board then answered "Hey Maya" itself as well: two answers to one
+  # request, e.g. two different Christmas stories in the family room. Whatever
+  # starts it, stop it again within a quarter second.
+  - interval: 250ms
+    then:
+      - lambda: |-
+          if (id(mode_index) == 2 && id(mww).is_running()) {
+            ESP_LOGW("mic_only", "wake word engine running in Mic only; stopping it");
+            id(mww).stop();
+          }
   - interval: 250ms
     then:
       - if:
